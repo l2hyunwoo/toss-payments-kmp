@@ -37,6 +37,9 @@ internal actual class PlatformWebViewController actual constructor(
     private var onPageReady: (() -> Unit)? = null
     private var pageReadyFired = false
 
+    /** WebView에 host 페이지가 있는지. 결제창(PG 페이지)으로 이동하면 false. */
+    private var onHostPage = true
+
     actual fun mount(
         onMessage: (String) -> Unit,
         onStatus: (WidgetStatus) -> Unit,
@@ -82,13 +85,31 @@ internal actual class PlatformWebViewController actual constructor(
         wv.webViewClient = TossWebViewClient()
         wv.webChromeClient = TossWebChromeClient()
 
+        loadHostPage(wv)
+        return wv
+    }
+
+    private fun loadHostPage(wv: WebView) {
+        pageReadyFired = false
+        onHostPage = true
         scope.launch {
             val html = HtmlResource.load(config)
+            // dispose됐거나 새 surface가 WebView를 교체했으면 destroy된 WebView를 건드리지 않는다.
+            if (webView !== wv) return@launch
             // success/fail redirect가 same-origin이 되어 shouldOverrideUrlLoading에 도달하도록
             // baseURL은 sentinel origin을 공유해야 한다.
             wv.loadDataWithBaseURL(Bridge.BASE_URL, html, "text/html", "utf-8", null)
         }
-        return wv
+    }
+
+    /** 결과를 받은 뒤 결제창에 남아 있으면 host 페이지로 돌아간다. */
+    private fun returnToHostPage() {
+        scope.launch {
+            val wv = webView ?: return@launch
+            if (onHostPage) return@launch
+            onStatus?.invoke(WidgetStatus.LOADING)
+            loadHostPage(wv)
+        }
     }
 
     private fun deliver(json: String) {
@@ -130,8 +151,14 @@ internal actual class PlatformWebViewController actual constructor(
     }
 
     private inner class TossWebViewClient : WebViewClient() {
+        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+            val wasOnHostPage = onHostPage
+            onHostPage = url.startsWith(Bridge.BASE_URL)
+            if (wasOnHostPage && !onHostPage) onStatus?.invoke(WidgetStatus.LOADING)
+        }
+
         override fun onPageFinished(view: WebView?, url: String?) {
-            if (!pageReadyFired && url != null && url.startsWith(Bridge.BASE_URL)) {
+            if (onHostPage && !pageReadyFired && url != null && url.startsWith(Bridge.BASE_URL)) {
                 pageReadyFired = true
                 onPageReady?.invoke()
             }
@@ -159,6 +186,7 @@ internal actual class PlatformWebViewController actual constructor(
         // requestPayment 결과: native가 sentinel redirect를 GuestMessage로 파싱한다.
         RedirectParser.parse(url)?.let { msg ->
             deliver(Bridge.json.encodeToString(GuestMessage.serializer(), msg))
+            returnToHostPage()
             return true
         }
         return when (Uri.parse(url).scheme?.lowercase()) {

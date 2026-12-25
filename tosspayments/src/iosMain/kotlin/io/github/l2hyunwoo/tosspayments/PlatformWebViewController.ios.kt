@@ -9,6 +9,8 @@ import kotlinx.coroutines.launch
 import platform.CoreGraphics.CGRectZero
 import platform.Foundation.NSError
 import platform.Foundation.NSURL
+import platform.Foundation.NSURLErrorCancelled
+import platform.Foundation.NSURLErrorDomain
 import platform.UIKit.UIApplication
 import platform.WebKit.WKNavigation
 import platform.WebKit.WKNavigationAction
@@ -42,11 +44,22 @@ internal actual class PlatformWebViewController actual constructor(
     private var onPageReady: (() -> Unit)? = null
     private var pageReadyFired = false
 
+    /** WebView에 host 페이지가 있는지. 결제창(PG 페이지)으로 이동하면 false. */
+    private var onHostPage = true
+
     // RETENTION: WKWebView는 delegate를 weak로 잡고 interop retain은 Kotlin wrapper를 살려두지 못한다.
     // WebView 수명 동안 strong 프로퍼티로 잡아둬야 하며, 아니면 콜백이 조용히 안 불린다.
     private val messageHandler = MessageHandler { json -> deliver(json) }
     private val navDelegate = NavDelegate(
-        onResult = { json -> deliver(json) },
+        onResult = { json ->
+            deliver(json)
+            returnToHostPage()
+        },
+        onCommit = { url ->
+            val wasOnHostPage = onHostPage
+            onHostPage = url.startsWith(Bridge.BASE_URL)
+            if (wasOnHostPage && !onHostPage) onStatus?.invoke(WidgetStatus.LOADING)
+        },
         onReady = { if (!pageReadyFired) { pageReadyFired = true; onPageReady?.invoke() } },
         onLoadFailed = { scope.launch { onStatus?.invoke(WidgetStatus.FAILED) } },
     )
@@ -97,11 +110,27 @@ internal actual class PlatformWebViewController actual constructor(
             UIDelegate = uiDelegate
         }
         webView = wv
+        loadHostPage(wv)
+        return wv
+    }
+
+    private fun loadHostPage(wv: WKWebView) {
+        pageReadyFired = false
+        onHostPage = true
         scope.launch {
             val html = HtmlResource.load(config)
             wv.loadHTMLString(html, baseURL = NSURL.URLWithString(Bridge.BASE_URL))
         }
-        return wv
+    }
+
+    /** 결과를 받은 뒤 결제창에 남아 있으면 host 페이지로 돌아간다. */
+    private fun returnToHostPage() {
+        scope.launch {
+            val wv = webView ?: return@launch
+            if (onHostPage) return@launch
+            onStatus?.invoke(WidgetStatus.LOADING)
+            loadHostPage(wv)
+        }
     }
 
     private fun deliver(json: String) {
@@ -128,23 +157,31 @@ internal actual class PlatformWebViewController actual constructor(
 
     private inner class NavDelegate(
         val onResult: (String) -> Unit,
+        val onCommit: (String) -> Unit,
         val onReady: () -> Unit,
         val onLoadFailed: () -> Unit,
     ) : NSObject(), WKNavigationDelegateProtocol {
 
+        @ObjCSignatureOverride
+        override fun webView(webView: WKWebView, didCommitNavigation: WKNavigation?) {
+            webView.URL?.absoluteString?.let(onCommit)
+        }
+
+        @ObjCSignatureOverride
         override fun webView(webView: WKWebView, didFinishNavigation: WKNavigation?) {
             // 여기선 init/render evaluation만 gate. READY status는 JS 'ready' 이벤트에서 온다.
-            onReady()
+            // 결제창의 늦은 finish가 새 host 페이지의 준비로 오인되지 않도록 URL을 확인한다.
+            if (webView.URL?.absoluteString?.startsWith(Bridge.BASE_URL) == true) onReady()
         }
 
         @ObjCSignatureOverride
         override fun webView(webView: WKWebView, didFailNavigation: WKNavigation?, withError: NSError) {
-            onLoadFailed()
+            if (!isInterruption(withError.domain, withError.code)) onLoadFailed()
         }
 
         @ObjCSignatureOverride
         override fun webView(webView: WKWebView, didFailProvisionalNavigation: WKNavigation?, withError: NSError) {
-            onLoadFailed()
+            if (!isInterruption(withError.domain, withError.code)) onLoadFailed()
         }
 
         // override 모호성 회피를 위해 3-arg overload만 구현. decisionHandler는 정확히 한 번만 호출.
@@ -194,3 +231,11 @@ internal actual class PlatformWebViewController actual constructor(
         val HTTP_SCHEMES = setOf("http", "https")
     }
 }
+
+/**
+ * 로드 실패가 아니라 중단인지 판별한다. 결과 redirect나 앱 전환을 위해 우리가 navigation을 취소하거나
+ * 새 navigation이 이전 것을 대체할 때 온다. 실패로 처리하면 진행 중인 결제가 끊긴다.
+ */
+internal fun isInterruption(domain: String?, code: Long): Boolean =
+    (domain == "WebKitErrorDomain" && code == 102L) || // WebKitErrorFrameLoadInterruptedByPolicyChange
+        (domain == NSURLErrorDomain && code == NSURLErrorCancelled)

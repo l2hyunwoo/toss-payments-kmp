@@ -14,8 +14,11 @@ internal expect class PlatformWebViewController(config: PaymentWidgetConfig) {
      * host 페이지 로드를 시작한다.
      *
      * @param onMessage 페이지가 post back하는 원시 JSON; redirect 가로채기로 네이티브가 합성한 success/fail도 받는다.
+     * 결제창은 host 페이지를 같은 WebView에서 대체한다. 그동안은 JS 세션이 없으므로 LOADING을 보내고,
+     * 결과를 가로챈 뒤 host 페이지를 다시 로드한다.
+     *
      * @param onStatus readiness 전이.
-     * @param onPageReady 페이지 로딩 완료 시 한 번. JS SDK는 이 시점 이후에야 `evaluate` 가능 —
+     * @param onPageReady host 페이지를 로드할 때마다 한 번. JS SDK는 이 시점 이후에야 `evaluate` 가능 —
      *   controller는 이게 발생할 때까지 init/render 커맨드를 미룬다.
      */
     fun mount(
