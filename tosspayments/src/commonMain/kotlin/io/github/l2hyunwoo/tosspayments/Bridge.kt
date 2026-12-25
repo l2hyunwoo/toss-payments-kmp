@@ -23,29 +23,50 @@ internal object Bridge {
      * host HTML이 로드되는 sentinel origin (baseURL). redirect navigation이 same-origin으로 유지돼
      * 플랫폼 interceptor에 도달하도록 [SUCCESS_URL] / [FAIL_URL]의 origin과 반드시 일치해야 한다.
      * 실제로 이 host에서 fetch되지 않는다 — in-memory 문자열에서 로드된다.
+     * JS SDK가 `.local` 같은 비공개 TLD의 successUrl/failUrl을 INVALID_PARAMETERS로 거부하므로 공개 TLD를 쓴다.
+     * [ORIGIN]이 브리지 신뢰 기준이라 아무도 소유할 수 없는 IANA 예약 도메인(example.com)이어야 한다.
      */
-    const val BASE_URL: String = "https://tosspayments.local/"
+    const val BASE_URL: String = "https://toss-payments-kmp.example.com/"
 
     /**
      * JS→Kotlin 브리지를 이 origin에서 온 메시지로만 제한하는 데 쓴다(Android WebMessageListener
      * allowlist / iOS frameInfo 검증). 원격 PG 페이지에서 브리지가 닿아 success가 위조되는 것을 막는다.
      */
-    const val ORIGIN: String = "https://tosspayments.local"
+    const val ORIGIN: String = "https://toss-payments-kmp.example.com"
 
     /** iOS securityOrigin 검증용. */
     const val ORIGIN_SCHEME: String = "https"
 
     /** iOS securityOrigin 검증용. */
-    const val ORIGIN_HOST: String = "tosspayments.local"
+    const val ORIGIN_HOST: String = "toss-payments-kmp.example.com"
 
     /**
      * requestPayment 성공 시 여기로 redirect된다 (mobile에서는 Promise 경로를 쓸 수 없다).
      * native host가 로드를 취소하고 query에서 paymentKey/orderId/amount를 파싱한다.
      */
-    const val SUCCESS_URL: String = "https://tosspayments.local/widget/success"
+    const val SUCCESS_URL: String = "https://toss-payments-kmp.example.com/widget/success"
 
-    /** requestPayment 실패 시 여기로 redirect된다 (Promise 경로 불가). */
-    const val FAIL_URL: String = "https://tosspayments.local/widget/fail"
+    /** requestPayment 실패 시 [failUrl]로 redirect된다 (Promise 경로 불가). */
+    const val FAIL_URL: String = "https://toss-payments-kmp.example.com/widget/fail"
+
+    /**
+     * 실패 redirect query에는 orderId가 빠질 수 있어 path에 직접 싣는다. 없으면 취소한 요청의 늦은
+     * 실패를 다음 요청의 실패로 오인한다.
+     */
+    fun failUrl(orderId: String): String = "$FAIL_URL/${encodePathSegment(orderId)}"
+
+    /** 유효한 orderId 문자([a-zA-Z0-9-_=])는 그대로 두고 나머지만 percent-encode한다. */
+    private fun encodePathSegment(value: String): String = buildString {
+        for (byte in value.encodeToByteArray()) {
+            val code = byte.toInt() and 0xFF
+            val c = code.toChar()
+            if (c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c in "-_=") {
+                append(c)
+            } else {
+                append('%').append(code.toString(16).uppercase().padStart(2, '0'))
+            }
+        }
+    }
 
     const val JS_SDK_URL_TOKEN: String = "__TOSS_JS_SDK_URL__"
 }
@@ -113,7 +134,7 @@ internal data class GuestPayload(
 internal object RedirectParser {
     fun parse(url: String): GuestMessage? {
         val isSuccess = matchesSentinel(url, Bridge.SUCCESS_URL)
-        val isFail = matchesSentinel(url, Bridge.FAIL_URL)
+        val isFail = matchesSentinel(url, Bridge.FAIL_URL) || url.startsWith("${Bridge.FAIL_URL}/")
         if (!isSuccess && !isFail) return null
 
         val query = url.substringAfter('?', missingDelimiterValue = "")
@@ -133,11 +154,18 @@ internal object RedirectParser {
                 payload = GuestPayload(
                     code = params["code"] ?: "UNKNOWN",
                     message = params["message"].orEmpty(),
-                    orderId = params["orderId"],
+                    orderId = failedOrderId(url) ?: params["orderId"],
                 ),
             )
         }
     }
+
+    /** [Bridge.failUrl]이 path에 실은 orderId. */
+    private fun failedOrderId(url: String): String? =
+        url.substringBefore('?').substringBefore('#')
+            .substringAfter("${Bridge.FAIL_URL}/", missingDelimiterValue = "")
+            .takeIf { it.isNotEmpty() }
+            ?.let(::decode)
 
     /** 정확한 경로 매칭: sentinel 뒤엔 끝/'?'/'#'만 허용 — `.../success-summary` 같은 prefix 일치 차단. */
     private fun matchesSentinel(url: String, sentinel: String): Boolean {
@@ -231,7 +259,7 @@ internal sealed interface HostCommand {
                     orderId = order.orderId,
                     orderName = order.orderName,
                     successUrl = Bridge.SUCCESS_URL,
-                    failUrl = Bridge.FAIL_URL,
+                    failUrl = Bridge.failUrl(order.orderId),
                     customerEmail = order.customerEmail,
                     customerName = order.customerName,
                     customerMobilePhone = order.customerMobilePhone,

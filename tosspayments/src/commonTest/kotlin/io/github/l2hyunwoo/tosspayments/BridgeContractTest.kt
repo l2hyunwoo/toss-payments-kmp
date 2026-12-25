@@ -52,7 +52,7 @@ class BridgeContractTest {
         // requestPayment는 native host가 가로채는 sentinel successUrl/failUrl을 담아야 한다.
         val js = HostCommand.RequestPayment(PaymentOrder("order-1", "Tee")).toJs()
         assertTrue(js.contains("\"successUrl\":\"${Bridge.SUCCESS_URL}\""), js)
-        assertTrue(js.contains("\"failUrl\":\"${Bridge.FAIL_URL}\""), js)
+        assertTrue(js.contains("\"failUrl\":\"${Bridge.FAIL_URL}/order-1\""), js)
     }
 
     @Test
