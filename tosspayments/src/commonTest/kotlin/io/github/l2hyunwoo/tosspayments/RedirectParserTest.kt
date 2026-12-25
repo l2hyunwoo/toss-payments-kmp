@@ -26,6 +26,16 @@ class RedirectParserTest {
     }
 
     @Test
+    fun failUrl_withoutOrderIdQuery_takesItFromPath() {
+        for (orderId in listOf("order_1-A=", "주문/1?#%")) {
+            val msg = RedirectParser.parse("${Bridge.failUrl(orderId)}?code=X&message=m")!!
+            assertEquals(GuestEvent.PAYMENT_FAIL, msg.event)
+            assertEquals(orderId, msg.payload?.orderId)
+            assertEquals("X", msg.payload?.code)
+        }
+    }
+
+    @Test
     fun failUrl_withoutCode_defaultsToUnknown() {
         val msg = RedirectParser.parse("${Bridge.FAIL_URL}?orderId=o1")!!
         assertEquals("UNKNOWN", msg.payload?.code)
@@ -49,7 +59,7 @@ class RedirectParserTest {
     fun nonSentinelUrl_returnsNull() {
         assertNull(RedirectParser.parse("https://js.tosspayments.com/v2/standard"))
         assertNull(RedirectParser.parse("intent://pay#Intent;scheme=foo;end"))
-        assertNull(RedirectParser.parse("https://tosspayments.local/widget/other?x=1"))
+        assertNull(RedirectParser.parse("https://toss-payments-kmp.example.com/widget/other?x=1"))
     }
 
     @Test

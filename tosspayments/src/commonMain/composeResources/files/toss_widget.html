@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!--
   TossPayments v2 JS SDK 호스트 페이지 (self-hosted WebView 방식).
-  baseURL https://tosspayments.local/ 아래에서 로드되며, 로드 전 __TOSS_JS_SDK_URL__ 이 치환된다.
+  baseURL https://toss-payments-kmp.example.com/ 아래에서 로드되며, 로드 전 __TOSS_JS_SDK_URL__ 이 치환된다.
 
   event/payload 이름은 Bridge.kt(GuestEvent @SerialName + GuestPayload 필드)와 글자 그대로 일치해야 한다.
 
@@ -25,9 +25,8 @@
 
   <script>
     (function () {
-      // Bridge.SUCCESS_URL / Bridge.FAIL_URL 과 반드시 일치해야 한다.
-      var SUCCESS_URL = "https://tosspayments.local/widget/success";
-      var FAIL_URL = "https://tosspayments.local/widget/fail";
+      // Bridge.SUCCESS_URL 과 반드시 일치해야 한다.
+      var SUCCESS_URL = "https://toss-payments-kmp.example.com/widget/success";
 
       var _widgets = null, _methodWidget = null, _agreementWidget = null, _ready = false;
 
@@ -110,7 +109,7 @@
                 orderId: args.orderId,
                 orderName: args.orderName,
                 successUrl: SUCCESS_URL, // native가 ?paymentKey&orderId&amount 를 가로챈다
-                failUrl: FAIL_URL,       // native가 ?code&message&orderId 를 가로챈다
+                failUrl: args.failUrl,   // 주문별 URL(Bridge.failUrl). native가 path의 orderId와 ?code&message 를 가로챈다
                 customerEmail: args.customerEmail,
                 customerName: args.customerName,
                 customerMobilePhone: args.customerMobilePhone,
