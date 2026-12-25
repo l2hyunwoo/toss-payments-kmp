@@ -30,6 +30,9 @@ Button(enabled = status == WidgetStatus.READY && agreed, onClick = {
 }) { Text("결제하기") }
 ```
 
+JS SDK는 약관 동의가 바뀔 때만 알려준다. 약관이 처음부터 체크된 채 표시되면 구매자가 한 번 건드리기 전까지
+`agreedRequiredTerms`는 `false`다. 결제창에서 돌아온 뒤에도 같다.
+
 ## 사용처 앱에 필요한 설정
 
 아래 항목은 라이브러리가 대신 넣을 수 없다 — 앱 번들에 통합하는 쪽이 직접 추가해야 한다.

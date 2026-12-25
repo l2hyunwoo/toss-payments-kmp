@@ -3,8 +3,6 @@ package io.github.l2hyunwoo.tosspayments
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 
@@ -12,7 +10,7 @@ import androidx.compose.ui.Modifier
  * [TossPaymentWidgetSurface]를 구동하는 [TossPaymentWidget]를 생성/remember한다.
  *
  * [amount]는 선언적이다: WebView는 [config]/[renderOptions]를 key로 한 번만 생성되고,
- * [amount]가 바뀌면 준비된 뒤 setAmount로 다시 적용하므로 청구 금액은 WebView 재생성 없이
+ * [amount]가 바뀌면 setAmount로 다시 적용하므로 청구 금액은 WebView 재생성 없이
  * 항상 composition 입력을 따라간다.
  */
 @Composable
@@ -28,11 +26,8 @@ fun rememberTossPaymentWidget(
         widget.start()
         onDispose { widget.dispose() }
     }
-    // 최초 amount는 start()가 렌더링하므로, READY 이후 변경된 amount만 다시 적용한다.
-    val status by widget.status.collectAsState()
-    LaunchedEffect(widget, amount, status) {
-        if (status == WidgetStatus.READY) widget.updateAmount(amount)
-    }
+    // status를 key로 쓰면 결제창에서 돌아올 때마다 호출자가 updateAmount로 바꾼 금액을 덮어쓴다.
+    LaunchedEffect(widget, amount) { widget.updateAmount(amount) }
     return widget
 }
 
