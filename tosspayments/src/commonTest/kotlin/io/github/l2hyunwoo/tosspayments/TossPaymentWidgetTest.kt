@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
@@ -42,6 +43,7 @@ class TossPaymentWidgetTest {
     private suspend fun Deferred<PaymentResult>.result() = assertNotNull(withTimeoutOrNull(1000) { await() })
     private suspend fun Deferred<PaymentResult>.success() = assertIs<PaymentResult.UnverifiedSuccess>(result())
     private suspend fun Deferred<PaymentResult>.error() = assertIs<PaymentResult.Failure>(result()).error
+    private suspend fun TossPaymentWidget.unclaimed() = withTimeoutOrNull(200) { unclaimedSuccesses.first() }
 
     @Test
     fun success_reachesCallerOnly() = runBlocking {
@@ -49,6 +51,7 @@ class TossPaymentWidgetTest {
         val a = request(widget, "A")
         widget.succeed("A")
         assertEquals("A", a.success().orderId)
+        assertNull(widget.unclaimed())
     }
 
     @Test
@@ -61,7 +64,7 @@ class TossPaymentWidgetTest {
     }
 
     @Test
-    fun cancelledRequest_freesWidgetForNextRequest() = runBlocking {
+    fun cancelledRequest_freesWidgetAndItsLateSuccessIsUnclaimed() = runBlocking {
         val widget = readyWidget()
         val a = request(widget, "A")
         a.cancel()
@@ -71,6 +74,9 @@ class TossPaymentWidgetTest {
         assertTrue(b.isActive)
         widget.succeed("B")
         assertEquals("B", b.success().orderId)
+        // 결과가 온 뒤에 수집을 시작해도 받는다.
+        assertEquals("A", widget.unclaimed()?.orderId)
+        assertNull(widget.unclaimed())
     }
 
     @Test
@@ -84,6 +90,18 @@ class TossPaymentWidgetTest {
         assertTrue(b.isActive)
         widget.succeed("B")
         assertEquals("B", b.success().orderId)
+        assertNull(widget.unclaimed())
+    }
+
+    @Test
+    fun cancelRightAfterSuccess_movesSuccessToUnclaimed() = runBlocking {
+        val widget = readyWidget()
+        val a = request(widget, "A")
+        widget.succeed("A")
+        a.cancel() // 결과는 정해졌지만 호출자가 아직 재개되지 않은 시점
+        yield()
+        assertTrue(a.isCancelled)
+        assertEquals("A", widget.unclaimed()?.orderId)
     }
 
     @Test
@@ -95,6 +113,7 @@ class TossPaymentWidgetTest {
         val b = request(widget, "B")
         widget.succeed("A")
         assertTrue(b.isActive)
+        assertNull(widget.unclaimed())
         widget.succeed("B")
         assertEquals("B", b.success().orderId)
     }
@@ -149,5 +168,18 @@ class TossPaymentWidgetTest {
         assertTrue(commands.isEmpty())
         widget.ready()
         assertTrue(commands.single().contains("updateAmount({\"value\":500,"), commands.single())
+    }
+
+    @Test
+    fun collectorCancelledDuringHandOff_doesNotLoseSuccess() = runBlocking {
+        val widget = readyWidget()
+        val a = request(widget, "A")
+        a.cancel()
+        yield()
+        val collector = async(start = CoroutineStart.UNDISPATCHED) { widget.unclaimedSuccesses.first() }
+        widget.succeed("A")
+        collector.cancel() // 값은 넘어갔지만 아직 재개되지 않은 시점
+        yield()
+        assertEquals("A", widget.unclaimed()?.orderId)
     }
 }

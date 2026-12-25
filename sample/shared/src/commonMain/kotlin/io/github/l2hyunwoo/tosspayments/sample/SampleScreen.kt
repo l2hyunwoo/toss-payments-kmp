@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -58,6 +59,10 @@ fun SampleScreen(modifier: Modifier = Modifier) {
     val agreed by widget.agreedRequiredTerms.collectAsState()
     val scope = rememberCoroutineScope()
     var resultText by remember { mutableStateOf("") }
+
+    LaunchedEffect(widget) {
+        widget.unclaimedSuccesses.collect { resultText = "Unclaimed: paymentKey=${it.paymentKey} (서버에서 confirm 필요)" }
+    }
 
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
