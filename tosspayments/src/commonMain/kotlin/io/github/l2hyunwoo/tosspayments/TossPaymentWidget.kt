@@ -5,9 +5,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.withContext
 
 /**
@@ -48,8 +51,28 @@ class TossPaymentWidget internal constructor(
     /** 지금 페이지에 적용된 금액. */
     private var appliedAmount: PaymentAmount? = null
 
+    // 수집자가 값을 넘겨받는 순간 취소되면 그 값은 버려지므로 다시 넣는다.
+    private val _unclaimedSuccesses: Channel<PaymentResult.UnverifiedSuccess> =
+        Channel(Channel.UNLIMITED, onUndeliveredElement = { publishUnclaimed(it) })
+
+    /**
+     * [requestPayment]를 호출한 coroutine이 결과를 받기 전에 취소돼, 돌려줄 곳이 없는 성공 결과.
+     * 구매자는 결제 인증을 마쳤을 수 있으므로, [requestPayment]의 성공과 똑같이 서버로 보내 확인한다.
+     *
+     * 수집하기 전에 도착한 결과도 보관했다가 전달한다. 각 결과는 수집자 하나에만 한 번 전달되므로
+     * 한 곳에서만 수집한다. 위젯이 dispose된 뒤에는 결과를 받지 못한다.
+     */
+    val unclaimedSuccesses: Flow<PaymentResult.UnverifiedSuccess> = _unclaimedSuccesses.receiveAsFlow()
+
     private class PendingRequest(val orderId: String) {
         val completion = CompletableDeferred<PaymentResult>()
+        var result: PaymentResult? = null
+            private set
+
+        fun complete(result: PaymentResult) {
+            this.result = result
+            completion.complete(result)
+        }
     }
 
     private var pending: PendingRequest? = null
@@ -127,7 +150,8 @@ class TossPaymentWidget internal constructor(
      * 결제창이 위젯 자리를 대신하는 동안 [status]는 [WidgetStatus.LOADING]이고, 결과가 오면 위젯을 다시
      * 렌더링한 뒤 [WidgetStatus.READY]로 돌아온다.
      *
-     * 호출한 coroutine이 취소돼도 열린 결제창은 닫히지 않는다.
+     * 호출한 coroutine이 취소돼도 열린 결제창은 닫히지 않는다. 구매자가 그 창에서 결제를 마치면 성공은
+     * [unclaimedSuccesses]로 전달된다.
      *
      * NOTE: [PaymentResult.UnverifiedSuccess]는 확정 결제가 아니다 — 이행 전 server-side 확인 필수
      * (paymentKey + orderId + amount → /v1/payments/confirm).
@@ -161,12 +185,14 @@ class TossPaymentWidget internal constructor(
 
     private fun abandon(request: PendingRequest) {
         if (pending === request) pending = null
+        // 결과가 정해진 직후 취소되면 await가 결과를 버리고 throw한다.
+        (request.result as? PaymentResult.UnverifiedSuccess)?.let(::publishUnclaimed)
     }
 
     private fun failPending(code: String, message: String) {
         val request = pending ?: return
         pending = null
-        request.completion.complete(PaymentResult.Failure(TossPaymentError.from(code, message, request.orderId)))
+        request.complete(PaymentResult.Failure(TossPaymentError.from(code, message, request.orderId)))
     }
 
     private fun onWidgetFailed(code: String? = null, message: String? = null) {
@@ -211,8 +237,16 @@ class TossPaymentWidget internal constructor(
     private fun deliverResult(orderId: String?, result: PaymentResult) {
         if (result is PaymentResult.UnverifiedSuccess && !reportedPaymentKeys.add(result.paymentKey)) return
         // 취소한 요청의 결과가 뒤늦게 올 수 있다. orderId가 없으면 구분할 수 없으므로 대기 중인 요청의 것으로 본다.
-        val request = pending?.takeIf { orderId == null || orderId == it.orderId } ?: return
-        pending = null
-        request.completion.complete(result)
+        val request = pending?.takeIf { orderId == null || orderId == it.orderId }
+        if (request != null) {
+            pending = null
+            request.complete(result)
+        } else if (result is PaymentResult.UnverifiedSuccess) {
+            publishUnclaimed(result)
+        }
+    }
+
+    private fun publishUnclaimed(success: PaymentResult.UnverifiedSuccess) {
+        _unclaimedSuccesses.trySend(success)
     }
 }

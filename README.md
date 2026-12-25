@@ -33,6 +33,20 @@ Button(enabled = status == WidgetStatus.READY && agreed, onClick = {
 JS SDK는 약관 동의가 바뀔 때만 알려준다. 약관이 처음부터 체크된 채 표시되면 구매자가 한 번 건드리기 전까지
 `agreedRequiredTerms`는 `false`다. 결제창에서 돌아온 뒤에도 같다.
 
+### 취소된 요청의 결과
+
+`requestPayment`를 호출한 coroutine이 취소돼도 열린 결제창은 닫히지 않는다. 그 뒤에 도착한 성공 결과는
+`unclaimedSuccesses`로 전달된다. 구매자가 결제 인증을 마쳤을 수 있으므로 똑같이 서버로 보내 확인한다.
+
+```kotlin
+LaunchedEffect(widget) {
+    widget.unclaimedSuccesses.collect { r -> /* r.paymentKey + orderId + amount 를 가맹점 서버로 전송 */ }
+}
+```
+
+- 각 결과는 한 번만 전달되므로 한 곳에서만 수집한다. 수집 전에 도착한 결과는 보관된다.
+- 위젯이 화면에서 사라지면(dispose) 결과를 받지 못한다. 그 경우의 결제 상태는 서버에서 주문 번호로 조회한다.
+
 ## 사용처 앱에 필요한 설정
 
 아래 항목은 라이브러리가 대신 넣을 수 없다 — 앱 번들에 통합하는 쪽이 직접 추가해야 한다.
